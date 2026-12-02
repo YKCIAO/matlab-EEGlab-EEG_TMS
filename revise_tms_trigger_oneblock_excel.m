@@ -45,7 +45,15 @@ function [EEG, checkTable] = revise_tms_trigger_oneblock_excel(EEG, excelFile, b
         evIdx = tmsIdx(k); % Index of the current TMS trigger in EEG.event
 
         %% 6.1 Get condition information from the preceding EEG events
-        [race_event, pain_event] = get_condition_from_previous_events(EEG, evIdx, maxBack);
+        % Restrict the check to events after the preceding TMS pulse.
+        % The Excel file remains the source of condition labels.
+        if k == 1
+            prevTmsIdx = 0;
+        else
+            prevTmsIdx = tmsIdx(k-1);
+        end
+        [race_event, pain_event] = get_condition_from_previous_events( ...
+            EEG, evIdx, maxBack, prevTmsIdx);
 
         %% 6.2 Read the corresponding trial information from Excel
         trialIdx = tbl_b.TrialIdx(k);
@@ -67,41 +75,36 @@ function [EEG, checkTable] = revise_tms_trigger_oneblock_excel(EEG, excelFile, b
         pain_final = pain_xls;
         timing_final = timing_xls;
 
-        %% 6.4 Double-check whether EEG.event and Excel information are consistent
-        status = 'ok'; % Default status: no problem detected
+        %% 6.4 Check EEG events against the manually verified Excel record
+        % Keep all flags, rather than replacing earlier mismatches.
+        flags = {};
 
-        % Check whether the race information from EEG.event matches the Excel file
+        if isempty(race_event) || isempty(pain_event)
+            flags{end+1} = 'missing_event';
+        end
         if ~isempty(race_event) && ~strcmpi(race_event, race_xls)
-            status = 'mismatch_race';
+            flags{end+1} = 'mismatch_race';
         end
-
-        % Check whether the pain information from EEG.event matches the Excel file
         if ~isempty(pain_event) && ~strcmpi(pain_event, pain_xls)
-            if strcmp(status, 'ok')
-                status = 'mismatch_pain';
-            else
-                status = [status, '+mismatch_pain'];
-            end
+            flags{end+1} = 'mismatch_pain';
         end
 
-        % If either final race or final pain information is missing, mark this trial as incomplete
+        %% 6.5 Generate the condition-specific TMS trigger
         if isempty(race_final) || isempty(pain_final)
-            status = 'incomplete';
-        end
-
-        %% 6.5 Generate the new TMS trigger code
-        if strcmp(status, 'incomplete')
-            % If the condition information is incomplete, keep the original TMS trigger
+            flags{end+1} = 'incomplete';
             newCode = 'S 10';
         else
             newCode = make_new_trigger(race_final, pain_final, timing_final);
-
             if isempty(newCode)
-                % If no valid trigger code can be generated, keep the original TMS trigger
-                % and mark the trial as an unknown condition combination.
+                flags{end+1} = 'unknown_combination';
                 newCode = 'S 10';
-                status = 'unknown_combination';
             end
+        end
+
+        if isempty(flags)
+            status = 'ok';
+        else
+            status = strjoin(flags, '+');
         end
 
         %% 6.6 Store trial-level information in checkTable
@@ -180,14 +183,14 @@ function out = clean_text(x)
 end
 
 
-function [race_event, pain_event] = get_condition_from_previous_events(EEG, evIdx, maxBack)
+function [race_event, pain_event] = get_condition_from_previous_events(EEG, evIdx, maxBack, prevTmsIdx)
 
     race_event = '';
     pain_event = '';
 
     % Define the earliest event index to search.
     % Search backward from the current TMS trigger, but do not go before event 1.
-    startIdx = max(evIdx - maxBack, 1);
+    startIdx = max([evIdx - maxBack, prevTmsIdx + 1, 1]);
 
     % Search backward from the event immediately before the TMS trigger
     for j = evIdx-1 : -1 : startIdx
@@ -195,19 +198,21 @@ function [race_event, pain_event] = get_condition_from_previous_events(EEG, evId
         t = clean_type(EEG.event(j).type); % Read and clean the event type
 
         % Identify face race from face triggers
-        if strcmp(t, 'S101') || strcmp(t, 'S 101')
-            race_event = 'Asian';
-
-        elseif strcmp(t, 'S102') || strcmp(t, 'S 102')
-            race_event = 'European';
+        if isempty(race_event)
+            if strcmp(t, 'S101') || strcmp(t, 'S 101')
+                race_event = 'Asian';
+            elseif strcmp(t, 'S102') || strcmp(t, 'S 102')
+                race_event = 'European';
+            end
         end
 
         % Identify pain condition from target triggers
-        if strcmp(t, 'S 12') || strcmp(t, 'S 22')
-            pain_event = 'painful';
-
-        elseif strcmp(t, 'S 11') || strcmp(t, 'S 21')
-            pain_event = 'neutral';
+        if isempty(pain_event)
+            if strcmp(t, 'S 12') || strcmp(t, 'S 22')
+                pain_event = 'painful';
+            elseif strcmp(t, 'S 11') || strcmp(t, 'S 21')
+                pain_event = 'neutral';
+            end
         end
 
         % Stop searching once both race and pain information have been found
