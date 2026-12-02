@@ -1,0 +1,89 @@
+EEG_original = EEG;  
+
+%% Identification of noisy channels
+disp('Identifying noisy channels...');
+[~, badChannels] = pop_rejchan(EEG, 'elec', 1:EEG.nbchan, ...
+                               'threshold', 5, 'norm', 'on', 'measure', 'kurt');
+if ~isempty(badChannels)
+    disp(['Channels identified as noisy: ', num2str(badChannels)]);
+    pop_eegplot(EEG, 1, 1, 0);
+    pause;  
+    % Removal of noisy channels
+    decision = input('Do you want to remove bad channels before ICA? (y/n): ','s');
+    if strcmpi(decision, 'y')
+        EEG = pop_select(EEG, 'nochannel', badChannels);
+        disp('Noisy channels removed from the dataset with pop_select.');
+        removedChannels = badChannels;
+    else
+        disp('Removal of noisy channels canceled.');
+        removedChannels = [];
+    end
+else
+    disp('No noisy channels identified.');
+    removedChannels = [];
+end
+
+%% First ICA (before filtering)
+EEG = pop_runica(EEG, 'icatype', 'fastica', ...
+    'approach', 'symm', ...
+    'g', 'tanh', ...
+    'maxNumIterations', 100, ...
+    'displayMode', 'off');
+
+%% TESA component selection for first ICA
+% tms muslcle 的阈值不太好
+EEG = pop_tesa_compselect(EEG, 'comps', 15, 'figSize', 'large', ...
+    'plotTimeX', [-200 500], 'plotFreqX', [1 48], ...
+    'tmsMuscle', 'on', 'tmsMuscleThresh', 1.5, ...
+    'tmsMuscleWin', [-400 0], 'tmsMuscleFeedback', 'off', ...
+    'blink', 'off', 'blinkThresh', 2.5, 'blinkElecs', {'Fp1', 'Fp2'}, ...
+    'blinkFeedback', 'off', 'move', 'off', 'moveThresh', 2, ...
+    'moveElecs', {'F7', 'F8'}, 'moveFeedback', 'off', ...
+    'muscle', 'off', 'muscleThresh', 0.6, 'muscleFreqWin', [30 100], ...
+    'muscleFeedback', 'off', 'elecNoise', 'off', ...
+    'elecNoiseThresh', 4, 'elecNoiseFeedback', 'off');
+
+EEG = pop_saveset(EEG, 'filename', 'ICA1-comp.set', 'filepath', 'D:\EXP\s8\s8\PREPROC');
+
+%% Filtering (high-pass)
+EEG = pop_eegfiltnew(EEG, 1, []);
+
+%% Second ICA (after filtering)
+EEG = pop_runica(EEG, 'icatype', 'fastica', ...
+    'approach', 'symm', ...
+    'g', 'tanh', ...
+    'maxNumIterations', 100, ...
+    'displayMode', 'off');
+
+%% TESA component selection for second ICA
+EEG = pop_tesa_compselect(EEG, 'comps', 15, 'figSize', 'medium', ...
+    'plotTimeX', [-200 500], 'plotFreqX', [1 48], ...
+    'tmsMuscle', 'on', 'tmsMuscleThresh', 1.5, ...
+    'tmsMuscleWin', [11,30], 'tmsMuscleFeedback', 'off', ...
+    'blink', 'on', 'blinkThresh', 2.5, 'blinkElecs', {'Fp1', 'Fp2'}, ...
+    'blinkFeedback', 'off', 'move', 'on', 'moveThresh', 2, ...
+    'moveElecs', {'F7', 'F8'}, 'moveFeedback', 'off', ...
+    'muscle', 'on', 'muscleThresh', 0.6, 'muscleFreqWin', [30 100], ...
+    'muscleFeedback', 'off', 'elecNoise', 'on', ...
+    'elecNoiseThresh', 4, 'elecNoiseFeedback', 'off');
+
+EEG = pop_saveset(EEG, 'filename', 'ICA2-comp.set', 'filepath', 'D:\EXP\s8\s8\PREPROC');
+
+%% Notch filter (48–52 Hz)
+EEG = pop_eegfiltnew(EEG, 48, 52, [], 1); 
+
+%% Low-pass filter (<80 Hz)
+EEG = pop_eegfiltnew(EEG, [], 35 ); 
+
+%% Re-reference (average reference)
+EEG = pop_reref(EEG, []);
+
+%% Interpolation of removed electrodes
+EEG = pop_interp(EEG, EEG.chanlocs, 'spherical');
+pop_eegplot(EEG, 1, 1, 0);
+
+%% Remove TMS artifact window (from -3 ms to 15 ms)
+EEG = pop_tesa_removedata(EEG, [-3 15]); 
+
+%% Downsample
+EEG = pop_resample(EEG, 1000);

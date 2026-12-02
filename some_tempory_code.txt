@@ -1,0 +1,4 @@
+作用：在eeg.event里新加一列
+for e = 1:length(EEG.event)
+    EEG.event(e).TMSPulseStatus = 'valid';
+end
