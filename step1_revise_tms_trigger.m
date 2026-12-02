@@ -1,57 +1,41 @@
 clc; clear;
-%% 1. Get all subject folders
+%% 1. Select one subject for this fixed experiment
 rootDir = 'E:\Data_analysis\chinese';
-timestamp = char(datetime('now', ...
-    'Format', 'yyyyMMdd_HHmmss'));
+subjName = '10_c_mjl'; % Change this name when processing another subject
 
-logFile = fullfile(rootDir, ...
-    ['TMS_trigger_revision_' timestamp '.txt']);
+fileDir = fullfile(rootDir, subjName);
+rawDir = fullfile(fileDir, '00_raw');
+outDir = fullfile(fileDir, '01_reco_trigger');
 
-diary(logFile);
-subFolders = dir(rootDir);
-subFolders = subFolders([subFolders.isdir]);
-subFolders = subFolders(~ismember({subFolders.name}, {'.', '..'}));
-
-%% 2. Loop over subjects
-for subj=1
-    subjName=subFolders(subj).name;
-   fileDir=fullfile(rootDir, subjName);
-   rawDir = fullfile(fileDir, '00_raw');
-    % Find the Excel file
-    excelList = dir(fullfile(rawDir, '*.xlsx'));
-    excelFile = fullfile(rawDir, excelList(1).name);
-    fprintf('\nProcessing subject: %s\n', subjName);
-    outDir = [fileDir filesep '01_reco_trigger'];
+assert(isfolder(rawDir), 'Raw data folder does not exist: %s', rawDir);
+if ~exist(outDir, 'dir')
     mkdir(outDir);
-    % do write setting
-    doWrite=true;
+end
 
-    
-    for blockNum=1:6
-    vhdrPrefix = 'block';vhdrSuffix = '.vhdr';
-    vhdrName = sprintf('%s%d%s', vhdrPrefix, blockNum, vhdrSuffix);
+timestamp = char(datetime('now', 'Format', 'yyyyMMdd_HHmmss'));
+logFile = fullfile(outDir, ['TMS_trigger_revision_' timestamp '.txt']);
+diary(logFile);
+fprintf('Processing subject: %s\n', subjName);
+
+excelList = dir(fullfile(rawDir, '*.xlsx'));
+assert(numel(excelList) == 1, ...
+    'Expected one Excel trial file in %s; found %d.', rawDir, numel(excelList));
+excelFile = fullfile(rawDir, excelList(1).name);
+
+%% 2. Recode each block of the selected subject
+doWrite = true;
+for blockNum = 1:6
+    vhdrName = sprintf('block%d.vhdr', blockNum);
+    assert(isfile(fullfile(rawDir, vhdrName)), ...
+        'Missing BrainVision header: %s', fullfile(rawDir, vhdrName));
+
+    % Load exactly the block whose Excel trials are being processed.
     EEG = pop_loadbv(rawDir, vhdrName);
-    EEG = pop_loadbv('E:\Data_analysis\chinese\10_c_mjl\00_raw\block6.vhdr');
-    %EEG=pop_loadset('E:\Data_analysis\12_i_sd\00_raw\block_delete_one_trial\block1.set');
+    [EEG, checkTable] = revise_tms_trigger_oneblock_excel( ...
+        EEG, excelFile, blockNum, doWrite, outDir);
 
-    %EEG=pop_writebva(EEG, ...
-       % 'E:\Data_analysis\12_i_sd\block1_de_trial1');
-
-   
-    [EEG, checkTable] = revise_tms_trigger_oneblock_excel(EEG, excelFile, blockNum,doWrite,outDir);
-
-     %save file
-
-
-    outName=['block' num2str(blockNum)];
-    pop_saveset(EEG, ...
-        'filename', outName, ...
-        'filepath', outDir);
+    outName = sprintf('block%d.set', blockNum);
+    pop_saveset(EEG, 'filename', outName, 'filepath', outDir);
     fprintf('Revised EEG dataset saved to:\n%s\n', fullfile(outDir, outName));
-
-
-    end
-
-
 end
 diary off;
